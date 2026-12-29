@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Run outputs -- regenerable, and large
+batches/
+components/
+manifests/
+msa/
+logs/
+results.db
+results.csv
+ligands.csv
+pipeline.params
+targets.json
+demo_run/
+*.cif
+*.cif.gz
+*.pkl
+*.a3m

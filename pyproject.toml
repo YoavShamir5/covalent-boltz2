@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "covboltz"
+version = "0.1.0"
+description = "Covalent docking and affinity prediction with Boltz-2 on Slurm"
+requires-python = ">=3.10"
+# boltz brings rdkit, gemmi, numpy and torch, and pins their versions. Depending on
+# them again here would risk pip resolving a different set than boltz was built for.
+dependencies = ["boltz>=2.2"]
+
+[project.scripts]
+covboltz = "covboltz.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["covboltz*"]
