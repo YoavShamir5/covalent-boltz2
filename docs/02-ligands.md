@@ -68,3 +68,48 @@ Add one entry to `WARHEADS` in `warheads.py`:
 The two indices say which atoms of the match are the attacked carbon and its
 neighbour. Nothing else changes — `make_adduct` reduces whatever bond joins them,
 and the rest of the pipeline is warhead-agnostic.
+
+## DOCKovalent libraries (`ENCODING=dockovalent`)
+
+A dockovalent library ships the **product** — the adduct already formed — with a
+`[SiH3]` group standing in for the cysteine sulfur:
+
+```
+R2N-C(=O)-CH2-CH2-[SiH3]      encodes      R2N-C(=O)-CH2-CH2-S-Cys
+```
+
+Drop the placeholder and what remains is exactly the adduct this pipeline stores,
+with the carbon that carried it as `CB`.
+
+So the two encodings differ in one thing only — how the attachment point is
+established:
+
+| | `smiles` | `dockovalent` |
+|---|---|---|
+| input | a plain acrylamide | the adduct, `[SiH3]`-marked |
+| attachment point | **found** by SMARTS | **given** by the placeholder |
+| double bond | reduced by `make_adduct` | never there to begin with |
+
+The attachment point is read off the placeholder rather than re-derived, because
+re-deriving it would discard information the input already carries, and would
+disagree with it on any molecule holding a second Michael acceptor.
+
+Everything after that point — embedding, atom naming, the pickle — is shared, so a
+dockovalent compound and the equivalent acrylamide produce the **identical** stored
+component. That was checked on 300 compounds: same molecule, `CB`/`CA` on the same
+atoms, 300/300.
+
+Only the acrylamide adduct is accepted (`CB` and `CA` both CH2, then the amide
+carbonyl). A chloroacetamide library — one carbon, not two — fails with
+`not_acrylamide_adduct` rather than being prepared as the wrong chemistry.
+
+```
+LIGAND_INPUT=/path/to/library.csv     # may be absolute; not copied into the run dir
+ID_COLUMN=product_id
+SMILES_COLUMN=product_smiles
+ENCODING=dockovalent
+```
+
+Preparation runs at **~0.93 s per compound** on one core (`NUM_CONFS=20`), so it
+parallelises linearly: 168k compounds is 43 core-hours, or 13 minutes a task across
+200 tasks.

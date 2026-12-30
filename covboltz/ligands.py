@@ -9,7 +9,8 @@ and the Mol to have a conformer. Both are enforced here, and a round-trip check 
 before the pickle is accepted -- a component that loads but lacks names fails much
 later, inside a GPU job, with a bare KeyError: 'name'.
 
-Input is a list of SMILES; see prepare_many().
+Input is a list of SMILES; see prepare_many(). Two input encodings are supported,
+differing only in how the attachment point is established -- see _site().
 """
 
 import csv
@@ -20,6 +21,7 @@ from pathlib import Path
 from rdkit import Chem, RDLogger
 from rdkit.Chem import AllChem
 
+from . import dockovalent
 from .warheads import CALPHA_NAME, CBETA_NAME, LigandError, find_site, make_adduct
 
 # RDKit drops atom properties when pickling unless this is set, and Boltz reads the
@@ -74,6 +76,33 @@ def _name_atoms(mol, fixed):
     return names
 
 
+def _site(smiles, warhead, encoding):
+    """One input SMILES -> (adduct, cbeta, calpha, site kind).
+
+    This is the only place the two encodings differ:
+
+      "smiles"      a plain acrylamide. The attachment point is UNKNOWN, so it is
+                    found by SMARTS and the Cbeta=Calpha double bond is reduced.
+      "dockovalent" the adduct already, with [SiH3] where the cysteine sulfur goes.
+                    The attachment point is GIVEN by the placeholder, so it is read
+                    off and only the placeholder is removed.
+
+    Everything after this point -- embedding, naming, pickling -- is shared.
+    """
+    if encoding == "dockovalent":
+        return dockovalent.strip_silyl(smiles, warhead)
+    if encoding != "smiles":
+        raise LigandError(
+            "unknown_encoding",
+            f"encoding {encoding!r} is not supported; use 'smiles' or 'dockovalent'",
+        )
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        raise LigandError("bad_smiles", f"could not parse SMILES {smiles!r}")
+    cbeta, calpha, kind = find_site(mol, warhead)
+    return make_adduct(mol, cbeta, calpha), cbeta, calpha, kind
+
+
 def _embed(mol, num_confs, seed, max_iters):
     """Embed conformers with ETKDGv3 and keep the lowest-energy MMFF94s minimum."""
     mol_h = Chem.AddHs(mol)
@@ -109,6 +138,7 @@ def prepare_one(
     ligand_id,
     out_dir,
     warhead="acrylamide",
+    encoding="smiles",
     num_confs=20,
     seed=42,
     max_iters=2000,
@@ -132,12 +162,7 @@ def prepare_one(
             energy=float("nan"), force_field="", status="cached",
         )
 
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        raise LigandError("bad_smiles", f"could not parse SMILES {smiles!r}")
-
-    cbeta, calpha, kind = find_site(mol, warhead)
-    adduct = make_adduct(mol, cbeta, calpha)
+    adduct, cbeta, calpha, kind = _site(smiles, warhead, encoding)
     mol_h, energy, field = _embed(adduct, num_confs, seed, max_iters)
 
     # Strip the hydrogens before storing. Boltz builds
@@ -177,6 +202,9 @@ def prepare_many(smiles_list, out_dir, ids=None, warhead="acrylamide",
     `ids` defaults to lig_00001, lig_00002, ... Pass your own to keep the ids stable
     across runs, which matters because the id is how every later step refers to the
     compound.
+
+    `encoding` is passed through to prepare_one: "smiles" for plain acrylamides,
+    "dockovalent" for a [SiH3]-encoded library.
 
     Returns the list of Components, failures included (status == "failed"). If
     `manifest` is given, writes them there as CSV.

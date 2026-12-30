@@ -55,6 +55,19 @@ class RunConfig:
     num_confs: int = 20           # ETKDGv3 conformers tried; the best is kept
     ligands_per_task: int = 2000  # CPU array slice
 
+    # The ligand list, and which of its columns to read. The path may be absolute,
+    # so a library can be screened where it lies instead of being copied in.
+    ligand_input: str = "smiles.csv"
+    id_column: str = "id"
+    smiles_column: str = "smiles"
+
+    # How to read those SMILES:
+    #   "smiles"      a plain acrylamide; the attachment point is found by SMARTS.
+    #   "dockovalent" the adduct, with [SiH3] where the cysteine sulfur goes; the
+    #                 attachment point is read off the placeholder.
+    # See covboltz/dockovalent.py.
+    encoding: str = "smiles"
+
     # --- analysis ----------------------------------------------------------
     max_bond_dist: float = 2.2    # SG-CB cutoff for bond_ok; re-runnable afterwards
 

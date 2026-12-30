@@ -39,9 +39,23 @@ def cmd_msa(args):
 
 
 def cmd_ligands(args):
-    """Step 2: build components for one slice of the SMILES list."""
+    """Step 2: build components for one slice of the ligand list.
+
+    The list is read where it lies -- an absolute LIGAND_INPUT is left alone -- so a
+    big library does not have to be copied into every run directory.
+    """
     config = _config(args)
-    rows = list(csv.DictReader((Path(args.run_dir) / args.input).open()))
+    source = Path(args.run_dir) / (args.input or config.ligand_input)
+    id_column = args.id_column or config.id_column
+    smiles_column = args.smiles_column or config.smiles_column
+
+    with source.open() as fh:
+        rows = list(csv.DictReader(fh))
+    if rows and smiles_column not in rows[0]:
+        print(f"{source} has no column {smiles_column!r}; it has {list(rows[0])}",
+              file=sys.stderr)
+        return 1
+
     if args.task is None:
         chunk, offset = rows, 0
     else:
@@ -52,18 +66,25 @@ def cmd_ligands(args):
         return 0
 
     built = ligands.prepare_many(
-        [r["smiles"] for r in chunk],
+        [r[smiles_column] for r in chunk],
         Path(args.run_dir) / config.components_dir,
-        ids=[r.get("id") or f"lig_{offset + i + 1:05d}" for i, r in enumerate(chunk)],
+        ids=[r.get(id_column) or f"lig_{offset + i + 1:05d}"
+             for i, r in enumerate(chunk)],
         warhead=config.warhead,
+        encoding=args.encoding or config.encoding,
         num_confs=config.num_confs,
         manifest=Path(args.run_dir) / f"manifests/part_{args.task or 0:05d}.csv",
     )
     ok = sum(c.status in ("built", "cached") for c in built)
     print(f"task {args.task or 0}: {ok}/{len(built)} prepared")
+    reasons = {}
     for c in built:
         if c.status == "failed":
-            print(f"  {c.id}: {c.reason} -- {c.message}")
+            reasons[c.reason] = reasons.get(c.reason, 0) + 1
+            if reasons[c.reason] <= 3:        # a few examples, not thousands
+                print(f"  {c.id}: {c.reason} -- {c.message}")
+    for reason, count in sorted(reasons.items(), key=lambda kv: -kv[1]):
+        print(f"  failed: {reason} x{count}")
     return 0
 
 
@@ -167,8 +188,12 @@ def main(argv=None):
     parser.add_argument("--target", help="target name; defaults to TARGET in params")
     parser.add_argument("--task", type=int,
                         help="array task index (SLURM_ARRAY_TASK_ID)")
-    parser.add_argument("--input", default="smiles.csv",
-                        help="ligand list for the ligands step (id,smiles)")
+    parser.add_argument("--input",
+                        help="ligand list; overrides LIGAND_INPUT (may be absolute)")
+    parser.add_argument("--id-column", help="overrides ID_COLUMN")
+    parser.add_argument("--smiles-column", help="overrides SMILES_COLUMN")
+    parser.add_argument("--encoding", choices=("smiles", "dockovalent"),
+                        help="overrides ENCODING; dockovalent = [SiH3]-marked adducts")
     parser.add_argument("--max-dist", type=float, help="override the bond cutoff")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
