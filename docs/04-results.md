@@ -54,3 +54,44 @@ Boltz writes four `.npz` files per ligand. All are dropped:
 
 That takes a ligand from 871 KB to 52 KB: **50 GB per million** instead of 830 GB.
 If you need a PAE matrix for a hit, re-running that one ligand costs ~25 s.
+
+## Which affinity score to rank on
+
+Boltz reports two, and they are not interchangeable.
+
+| | `affinity_probability_binary` | `affinity_pred_value` |
+|---|---|---|
+| what it is | probability the ligand is a binder, 0–1 | `log10(IC50)`, IC50 in **µM** |
+| direction | higher is better | **lower** is stronger |
+| scale | — | −3 strong, 0 moderate, +2 weak |
+| docs say use it for | "detect binders from decoys ... hit-discovery" | "only ... comparing different **active** molecules, not inactives" |
+
+A library screen is hit discovery, so the documented choice is the **probability**.
+`hits()` defaults to it.
+
+One caveat, recorded because it cuts the other way. On the only labelled set here —
+COValid ITK, 10 actives and 10 decoys — the *value* head discriminated better:
+
+```
+AUC                            probability 0.910   value 0.980
+decoys admitted by the cutoff  prob >= 0.5 : 4     value <= -1.5 : 0
+actives kept                   9/10                9/10
+```
+
+Twenty compounds is far too few to overturn the model authors' guidance, so both are
+exposed and neither is hidden:
+
+```python
+results.hits(rank="probability")                                   # the default
+results.hits(rank="value", min_probability=None, max_affinity=-1.5)
+```
+
+Decide with your own actives once you have them. Neither threshold comes from the
+docs, which give none; 0.5 is the natural probability default and −1.5 is where the
+ITK actives sat.
+
+### Ligand size
+
+The affinity module takes ligands up to 128 atoms and the docs do not recommend going
+"significantly larger than 56". Worth checking a new library against: the AiFChem VAST
+set runs 18–41 heavy atoms, median 27, so it is comfortably inside.

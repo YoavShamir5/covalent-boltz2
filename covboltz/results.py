@@ -91,12 +91,51 @@ def query(where="1=1", run_dir=".", limit=None):
         return _rows(db.execute(sql))
 
 
-def hits(run_dir=".", max_affinity=-1.5, limit=None):
-    """Bonded ligands predicted to bind at least this strongly, strongest first."""
+#: The two affinity scores are NOT interchangeable, and the Boltz docs are explicit
+#: about which is for what:
+#:
+#:   affinity_probability_binary  "the predicted probability that the ligand is a
+#:       binder", 0 to 1, higher better. "Should be used to detect binders from
+#:       decoys, for example in a hit-discovery stage" -- i.e. a screen.
+#:   affinity_pred_value  log10(IC50) with IC50 in uM, LOWER is stronger (-3 strong,
+#:       0 moderate, +2 weak). "Should only be used when comparing different active
+#:       molecules, not inactives" -- i.e. hit-to-lead, not screening.
+#:
+#: So a library screen should rank on the probability. Worth knowing, though, that on
+#: the one labelled set available here -- COValid ITK, 10 actives and 10 decoys -- the
+#: value head discriminated BETTER: AUC 0.98 against 0.91, and `value <= -1.5` let
+#: through 0 decoys where `probability >= 0.5` let through 4. Twenty compounds is far
+#: too few to overturn the model authors' own guidance, so both are kept and neither
+#: is hidden. Decide with your own actives once you have them.
+#:
+#: Neither threshold comes from the docs, which give none. 0.5 is the natural default
+#: for a probability; -1.5 is where the ITK actives sat.
+RANKINGS = {
+    "probability": ("affinity_probability_binary", "DESC"),
+    "value": ("affinity_pred_value", "ASC"),
+}
+
+
+def hits(run_dir=".", rank="probability", min_probability=0.5, max_affinity=None,
+         limit=None):
+    """Bonded ligands the model calls binders, best first.
+
+    `rank` picks the score to sort on, "probability" (the documented choice for a
+    screen) or "value". Both filters apply when both are given.
+    """
+    if rank not in RANKINGS:
+        raise ValueError(f"rank must be one of {sorted(RANKINGS)}, not {rank!r}")
+    column, direction = RANKINGS[rank]
+
+    where = ["bond_ok = '1'", f"{column} != ''"]
+    if min_probability is not None:
+        where.append("affinity_probability_binary != '' AND "
+                     f"CAST(affinity_probability_binary AS REAL) >= {float(min_probability)}")
+    if max_affinity is not None:
+        where.append("affinity_pred_value != '' AND "
+                     f"CAST(affinity_pred_value AS REAL) <= {float(max_affinity)}")
     return query(
-        "bond_ok = '1' AND affinity_pred_value != '' "
-        f"AND CAST(affinity_pred_value AS REAL) <= {float(max_affinity)} "
-        "ORDER BY CAST(affinity_pred_value AS REAL) ASC",
+        " AND ".join(where) + f" ORDER BY CAST({column} AS REAL) {direction}",
         run_dir=run_dir, limit=limit,
     )
 
@@ -142,18 +181,28 @@ def summary(run_dir="."):
         bonded = db.execute(
             f"SELECT COUNT(*) FROM {TABLE} WHERE bond_ok = '1'"
         ).fetchone()[0]
-        affinities = [
-            r[0] for r in db.execute(
-                f"SELECT CAST(affinity_pred_value AS REAL) FROM {TABLE} "
-                "WHERE bond_ok = '1' AND affinity_pred_value != ''"
+        # Both scores, because they answer different questions -- see RANKINGS.
+        def column(name):
+            return sorted(
+                r[0] for r in db.execute(
+                    f"SELECT CAST({name} AS REAL) FROM {TABLE} "
+                    f"WHERE bond_ok = '1' AND {name} != ''"
+                )
             )
-        ]
-    affinities.sort()
-    median = affinities[len(affinities) // 2] if affinities else None
+        affinities = column("affinity_pred_value")
+        probabilities = column("affinity_probability_binary")
+
+    def median(values):
+        return round(values[len(values) // 2], 3) if values else None
+
     return {
         "ligands": total,
         "bonded": bonded,
         "bonded_fraction": round(bonded / total, 4) if total else 0.0,
-        "median_affinity_bonded": round(median, 3) if median is not None else None,
+        # The screening score: how many bonded ligands the model calls binders.
+        "likely_binders": sum(p >= 0.5 for p in probabilities) or None,
+        "median_probability_bonded": median(probabilities),
+        # The optimisation score; lower is stronger, valid between actives only.
+        "median_affinity_bonded": median(affinities),
         "strongest": round(affinities[0], 3) if affinities else None,
     }
