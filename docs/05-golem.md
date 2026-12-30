@@ -79,3 +79,41 @@ python -m covboltz.cli status      # batches done / total
 squeue -u $USER
 sacct -j <array id> -X             # what failed, and how
 ```
+
+## Provenance in every log
+
+Each job prints a banner before it does any work, so a log can be audited long after
+the run:
+
+```
+================ covboltz run provenance ================
+when        : 2026-12-30T12:04:11+02:00
+host        : r13g06   user: syoav
+slurm job   : 87501  array task 3
+run dir     : /home/.../runs/screen01
+repo        : /home/.../Boltz2_repo
+code commit : 06ada3527fb0
+code digest : 88d97f55dba2   (sha256 of the source files)
+---- software ----
+python 3.12.16 | boltz 2.2.1 | torch 2.14.1+cu126 | rdkit 2026.09.3 | gemmi 0.6.5
+---- hardware ----
+gpu         : NVIDIA L40S, 46068 MiB, 570.86.15
+---- environment ----
+PYTHONPATH=... PYTHONNOUSERSITE=1 CUDA_VISIBLE_DEVICES=0 ...
+---- parameters (pipeline.params, every value in force) ----
+AFFINITY=1
+BATCH_SIZE=100
+USE_POTENTIALS=1
+... every setting, sorted
+=========================================================
+```
+
+**Two code identifiers, because one is not enough.** `code commit` is read at submit
+time; git is a module on this cluster and is not on PATH inside a job, so it is also
+read straight out of `.git` when the binary is missing. That fallback cannot tell a
+dirty tree from a clean one — so `code digest`, a sha256 over `covboltz/*.py`,
+`bin/*.sh` and `env.sh`, is recorded alongside it. **Two runs with the same digest
+ran identical code**, whatever git says.
+
+A `-dirty` commit prints an explicit warning that the commit alone does not identify
+the code.

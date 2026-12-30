@@ -38,6 +38,49 @@ if [[ -f "${PWD}/pipeline.params" ]]; then
     set +a
 fi
 
+# Everything needed to reproduce a run, printed at the top of every job log: the
+# code version, the software versions, the hardware, and every parameter in force.
+# A log that records only its results cannot be audited later.
+covboltz_provenance() {
+    echo "================ covboltz run provenance ================"
+    echo "when        : $(date -Is)"
+    echo "host        : $(hostname)   user: ${USER:-?}"
+    echo "slurm job   : ${SLURM_JOB_ID:-none}${SLURM_ARRAY_TASK_ID:+  array task ${SLURM_ARRAY_TASK_ID}}"
+    echo "run dir     : $PWD"
+    echo "repo        : ${REPO:-unset}"
+    # REPO_COMMIT is recorded in pipeline.params at submit time, because git is a
+    # module here and is not on PATH inside a job. Re-read it live when it is.
+    local live=""
+    command -v git >/dev/null 2>&1 &&         live=$(git -C "${REPO:-.}" describe --always --dirty --abbrev=12 2>/dev/null || true)
+    echo "code commit : ${REPO_COMMIT:-unrecorded}${live:+   (live: $live)}"
+    echo "code digest : ${REPO_DIGEST:-unrecorded}   (sha256 of the source files)"
+    case "${REPO_COMMIT:-}" in
+        *-dirty) echo "              WARNING: submitted from a MODIFIED working tree;"
+                 echo "                       the commit alone does not identify this code." ;;
+    esac
+    echo "---- software ----"
+    echo "$(covboltz_versions)"
+    echo "conda env   : ${CONDA_PREFIX:-unset}"
+    echo "---- hardware ----"
+    if command -v nvidia-smi >/dev/null 2>&1; then
+        echo "gpu         : $(nvidia-smi --query-gpu=name,memory.total,driver_version                               --format=csv,noheader 2>/dev/null | paste -sd'; ')"
+    else
+        echo "gpu         : none visible (CPU job)"
+    fi
+    echo "cpus        : ${SLURM_CPUS_PER_TASK:-$(nproc)}   mem: ${SLURM_MEM_PER_NODE:-?}M"
+    echo "---- environment ----"
+    for v in PYTHONPATH PYTHONNOUSERSITE CUDA_VISIBLE_DEVICES OMP_NUM_THREADS              SLURM_ARRAY_JOB_ID SLURM_ARRAY_TASK_COUNT SLURM_SUBMIT_DIR; do
+        echo "$v=${!v:-}"
+    done
+    echo "---- parameters (pipeline.params, every value in force) ----"
+    if [[ -f "${PWD}/pipeline.params" ]]; then
+        grep -v '^[[:space:]]*#' "${PWD}/pipeline.params" | grep -v '^[[:space:]]*$' | sort
+    else
+        echo "(no pipeline.params in $PWD)"
+    fi
+    echo "========================================================="
+}
+
 covboltz_versions() {
     "$PY" - <<'EOF'
 import boltz, gemmi, rdkit, sys, torch

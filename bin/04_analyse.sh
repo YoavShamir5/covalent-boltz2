@@ -16,5 +16,6 @@ set -euo pipefail
 [[ -f pipeline.params ]] || { echo "no pipeline.params in $PWD -- submit with --chdir=<run dir>" >&2; exit 1; }
 set -a; source ./pipeline.params; set +a
 source "${REPO:?pipeline.params does not set REPO}/env.sh"
+covboltz_provenance
 "$PY" -m covboltz.cli analyse
 "$PY" -m covboltz.cli index

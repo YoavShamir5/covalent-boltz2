@@ -46,31 +46,49 @@ Raising `diffusion_samples` is the knob for better poses: Boltz keeps the
 highest-confidence sample as `model_0`. It also multiplies storage, so only
 `model_0` is archived.
 
-## `--use_potentials`: off by default
+## `--use_potentials`: on by default
 
-`use_potentials=False`. The bond is formed by the **constraint**, not by the flag.
+`use_potentials=True`. It costs 1.6x and it is worth it on a real library.
 
-Measured on the same 20 ligands both ways:
+Measured on 500 library compounds, byte-identical components, same target and MSA,
+all on L40S GPUs, the flag the only variable:
 
 | | potentials off | potentials on |
 |---|---|---|
-| bonded | 20/20 | 20/20 |
-| per ligand | 61 s | 74 s (**+22%**) |
-| actives/decoys separation | **+1.523** | +1.222 |
+| **bonded (<=2.2 A)** | **460/500 (92%)** | **500/500 (100%)** |
+| seconds per ligand | 21.4 | 34.2 (**1.6x**) |
+| SG-CB p95 | 2.383 A | 1.974 A |
+| SG-CB max | **17.797 A** | 1.991 A |
+| binding probability, median | 0.270 | 0.271 |
 
-An earlier run saw one decoy fail to bond without the flag (2.647 Å) and bond with
-it (1.597 Å) — but that failure did not reproduce, so it was sampling variance
-rather than a systematic weakness. Deleting the constraint entirely gives 4.394 Å,
-which is what an unbonded pose actually looks like.
+All 40 failures were rescued by the flag and none regressed. They were not all
+near-misses either:
 
-The upstream docs agree: `bond` is the only constraint type with no `force:` field,
-unlike `pocket`, `contact` and `templates`, each documented as "a potential will be
-used to enforce the constraint". Bond is treated as topology, not as an optional
-restraint.
+```
+marginal    2.2-2.5 A    24      recoverable by loosening the cutoff
+near-miss   2.5-3.5 A    12      not recoverable
+displaced   3.5-6 A       3      not recoverable
+elsewhere   >6 A          1      17.8 A -- not in the site at all
+```
 
-Set `use_potentials=True` to turn it on. It adds `ConnectionsPotential`, a 2.0 Å
-flat-bottom ceiling on the bond, plus general pose-plausibility potentials. It does
-not improve discrimination.
+The flag does **not** improve scoring. For ligands that bonded either way, binding
+probability agrees at Spearman rho 0.967 and affinity at 0.970. What it buys is a
+valid pose to score in the first place.
+
+### Why this contradicts the earlier reading
+
+An earlier measurement on 20 COValid ITK ligands found 20/20 bonded either way and
+concluded the flag was not worth +22%. That was true of those 20 and wrong as a
+general claim: a curated benchmark set contains no hard cases, and a library does.
+The cost is also higher than +22% once measured over 500 rather than 20.
+
+Deleting the constraint entirely gives 4.394 A, which is what a genuinely unbonded
+pose looks like -- the constraint is still what forms the bond. The flag adds
+`ConnectionsPotential`, a 2.0 A flat-bottom ceiling on it, plus general
+pose-plausibility potentials, and that is what rescues the hard cases.
+
+Set `use_potentials=False` to turn it off. At 92%, a 168k screen silently discards
+~13,500 compounds, and you cannot tell afterwards which of them were real.
 
 ## Affinity
 

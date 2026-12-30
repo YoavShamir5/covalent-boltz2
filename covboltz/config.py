@@ -6,11 +6,75 @@ a plain `pipeline.params` file in the run directory, and jobs are pointed at tha
 directory with `--chdir`. See docs/05-golem.md.
 """
 
+import hashlib
 import shlex
+import subprocess
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 PARAMS_FILE = "pipeline.params"
+
+
+#: Files whose contents define a run. Hashed into repo_digest.
+SOURCE_GLOBS = ("covboltz/*.py", "bin/*.sh", "env.sh")
+
+
+def git_version(repo):
+    """The repo's commit, with -dirty when the working tree has changes.
+
+    Tries the git binary first, then falls back to reading .git directly, because
+    git is an environment module on this cluster and is usually NOT on PATH -- in a
+    job, or in a plain login shell. The fallback cannot detect a dirty tree, which
+    is why repo_digest exists alongside this.
+
+    Returns "" if the repo is not a checkout at all.
+    """
+    repo = Path(repo)
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "describe", "--always", "--dirty", "--abbrev=12"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    # No git binary: read the ref out of .git by hand.
+    head = repo / ".git" / "HEAD"
+    if not head.exists():
+        return ""
+    try:
+        text = head.read_text().strip()
+        if not text.startswith("ref:"):
+            return text[:12]                       # detached HEAD
+        ref = text.split(None, 1)[1]
+        loose = repo / ".git" / ref
+        if loose.exists():
+            return loose.read_text().strip()[:12]
+        packed = repo / ".git" / "packed-refs"     # a fresh clone packs its refs
+        if packed.exists():
+            for line in packed.read_text().splitlines():
+                if line.endswith(" " + ref):
+                    return line.split()[0][:12]
+    except OSError:
+        pass
+    return ""
+
+
+def source_digest(repo):
+    """sha256 over the source files that define a run, first 12 hex characters.
+
+    This is the identifier that actually answers "what code ran". A commit does not,
+    because an edited working tree still reports its last commit when git is absent
+    and cannot flag the change. The digest changes the moment any source file does.
+    """
+    digest = hashlib.sha256()
+    for pattern in SOURCE_GLOBS:
+        for path in sorted(Path(repo).glob(pattern)):
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
 
 
 @dataclass
@@ -34,11 +98,20 @@ class RunConfig:
     batch_size: int = 100         # ligands per GPU task; also the archive size
 
     # --- Boltz inference ---------------------------------------------------
-    # OFF by default. The bond is formed by the CONSTRAINT, not by this flag --
-    # measured both ways on 40 predictions, 20 each. The flag adds
-    # ConnectionsPotential (a 2.0 A ceiling) plus general pose potentials, costs
-    # about +22%, and does not improve actives/decoys separation. See docs/06-notes.md.
-    use_potentials: bool = False
+    # ON by default, and worth the 1.6x it costs.
+    #
+    # Measured on 500 library compounds, identical inputs, flag the only variable:
+    # 460/500 bonded without it, 500/500 with it. All 40 failures were rescued and
+    # none regressed. 16 of those 40 were beyond saving by a looser cutoff -- real
+    # misplacements, one of them 17.8 A from the cysteine.
+    #
+    # It does NOT improve scoring: for ligands that bonded either way the binding
+    # probability agrees at rho 0.967. What it buys is a valid pose to score at all.
+    #
+    # An earlier reading of this flag as not worth its cost came from 20 curated
+    # COValid ligands, which bonded 20/20 either way. A curated set has no hard
+    # cases in it; a library does. See docs/06-validation.md.
+    use_potentials: bool = True
     affinity: bool = True         # affinity cannot be deferred; it runs in the same pass
 
     # Boltz sampling knobs, at Boltz's own defaults. Every number this pipeline was
@@ -91,6 +164,16 @@ class RunConfig:
     # its working directory. Filled in automatically by write().
     repo: str = ""
 
+    # The code version this run was submitted with, e.g. "0.1.0-3-ga1b2c3-dirty".
+    # Recorded by write() rather than read in the job, because git is a module on
+    # this cluster and is not on PATH inside a job. "-dirty" means the working tree
+    # had uncommitted changes, so the commit alone does not identify the code.
+    repo_commit: str = ""
+
+    # sha256 of the source files themselves. The commit can be stale or unverifiable;
+    # this cannot. Two runs with the same digest ran identical code.
+    repo_digest: str = ""
+
     components_dir: str = "components"
     msa_dir: str = "msa"
     batches_dir: str = "batches"
@@ -122,6 +205,10 @@ class RunConfig:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not self.repo:
             self.repo = str(Path(__file__).resolve().parent.parent)
+        if not self.repo_commit:
+            self.repo_commit = git_version(self.repo)
+        if not self.repo_digest:
+            self.repo_digest = source_digest(self.repo)
         lines = ["# covboltz run configuration -- read by env.sh and by RunConfig.load",
                  "# Settings live here, NOT in environment variables: they do not reach",
                  "# jobs on this cluster. See docs/05-golem.md.", ""]
