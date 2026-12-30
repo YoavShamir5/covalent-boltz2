@@ -229,6 +229,64 @@ def prepare_many(smiles_list, out_dir, ids=None, warhead="acrylamide",
     return out
 
 
+def export_components(components_dir, out, ids=None, fmt="sdf"):
+    """Write prepared components to something a viewer can open. Returns the path.
+
+    A component is a pickled RDKit Mol, which PyMOL cannot read, so inspecting a
+    prepared library means converting it first. Two formats, because neither one
+    carries everything:
+
+      sdf  one file holding every molecule, bond orders intact. Best for looking
+           at the library. Atom names are NOT part of the format, so CB and CA are
+           recorded as the `cbeta_idx`/`calpha_idx` data fields instead (0-based,
+           in file order).
+      pdb  one file per ligand. PDB keeps the atom NAMES, so `select name CB` works
+           directly in PyMOL -- at the cost of bond orders, which PDB does not store.
+
+    `ids` defaults to every component in the directory.
+    """
+    components_dir, out = Path(components_dir), Path(out)
+    ids = ids if ids is not None else sorted(p.stem for p in components_dir.glob("*.pkl"))
+    mols = []
+    for ligand_id in ids:
+        path = components_dir / f"{ligand_id}.pkl"
+        if not path.exists():
+            raise FileNotFoundError(f"no component for {ligand_id!r} at {path}")
+        mol = pickle.loads(path.read_bytes())
+        mol.SetProp("_Name", ligand_id)
+        named = {a.GetProp("name"): a.GetIdx() for a in mol.GetAtoms() if a.HasProp("name")}
+        mol.SetProp("cbeta_idx", str(named.get(CBETA_NAME, -1)))
+        mol.SetProp("calpha_idx", str(named.get(CALPHA_NAME, -1)))
+        mols.append(mol)
+
+    if fmt == "sdf":
+        out.parent.mkdir(parents=True, exist_ok=True)
+        writer = Chem.SDWriter(str(out))
+        for mol in mols:
+            writer.write(mol)
+        writer.close()
+        return out
+
+    if fmt != "pdb":
+        raise ValueError(f"format {fmt!r} is not supported; use 'sdf' or 'pdb'")
+
+    out.mkdir(parents=True, exist_ok=True)
+    for mol in mols:
+        mol = Chem.Mol(mol)
+        for atom in mol.GetAtoms():
+            info = Chem.AtomPDBResidueInfo()
+            # PDB puts the atom name in columns 13-16; a leading space is what keeps
+            # a one-letter element in column 14, where viewers expect it.
+            info.SetName(f" {atom.GetProp('name'):<3}")
+            info.SetResidueName("LIG")
+            info.SetResidueNumber(1)
+            info.SetChainId("B")
+            info.SetIsHeteroAtom(True)
+            atom.SetMonomerInfo(info)
+        (out / f"{mol.GetProp('_Name')}.pdb").write_text(Chem.MolToPDBBlock(mol))
+    return out
+
+
 def write_manifest(components, path):
     """Write components to CSV. This is the link from a ligand id back to a molecule."""
     path = Path(path)

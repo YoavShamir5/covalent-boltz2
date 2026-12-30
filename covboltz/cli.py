@@ -3,6 +3,7 @@
     python -m covboltz.cli msa      --target ITK
     python -m covboltz.cli ligands  --task 0
     python -m covboltz.cli predict  --task 0
+    python -m covboltz.cli export   --format pdb
     python -m covboltz.cli analyse
     python -m covboltz.cli index
     python -m covboltz.cli status
@@ -85,6 +86,19 @@ def cmd_ligands(args):
                 print(f"  {c.id}: {c.reason} -- {c.message}")
     for reason, count in sorted(reasons.items(), key=lambda kv: -kv[1]):
         print(f"  failed: {reason} x{count}")
+    return 0
+
+
+def cmd_export(args):
+    """Write prepared components to SDF or PDB so they can be opened in a viewer."""
+    config = _config(args)
+    run_dir = Path(args.run_dir)
+    fmt = args.format or "sdf"
+    out = run_dir / (args.out or (f"export/components.sdf" if fmt == "sdf" else "export/pdb"))
+    path = ligands.export_components(run_dir / config.components_dir, out, fmt=fmt)
+    count = len(list(path.glob("*.pdb"))) if fmt == "pdb" else \
+        sum(1 for line in path.read_text().splitlines() if line == "$$$$")
+    print(f"exported {count} component(s) -> {path}")
     return 0
 
 
@@ -174,6 +188,7 @@ COMMANDS = {
     "msa": cmd_msa,
     "ligands": cmd_ligands,
     "merge": cmd_merge,
+    "export": cmd_export,
     "predict": cmd_predict,
     "analyse": cmd_analyse,
     "index": cmd_index,
@@ -194,6 +209,9 @@ def main(argv=None):
     parser.add_argument("--smiles-column", help="overrides SMILES_COLUMN")
     parser.add_argument("--encoding", choices=("smiles", "dockovalent"),
                         help="overrides ENCODING; dockovalent = [SiH3]-marked adducts")
+    parser.add_argument("--format", choices=("sdf", "pdb"),
+                        help="export format (default sdf)")
+    parser.add_argument("--out", help="export destination, relative to the run dir")
     parser.add_argument("--max-dist", type=float, help="override the bond cutoff")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
