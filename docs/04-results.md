@@ -23,10 +23,44 @@ six affinity fields, and the confidence fields (`confidence_score`, `ptm`, `iptm
 `ligand_iptm`, `protein_iptm`, `complex_plddt`, `complex_iplddt`, `complex_pde`,
 `complex_ipde`).
 
-Added by analysis: `sg_cb_dist`, `bond_ok`, `bond_atoms`, `max_bond_dist`.
+Added by analysis: `sg_cb_dist`, `bond_ok`, `bond_status`, `bond_atoms`,
+`min_bond_dist`, `max_bond_dist`.
 
 **`bond_ok` is the gate.** An affinity value for a ligand that did not bond is
 meaningless — the model scored a pose that is merely nearby. Filter on it always.
+
+### The bond window has two ends
+
+`bond_ok` requires `min_bond_dist <= sg_cb_dist <= max_bond_dist`, by default
+**1.5–2.2 Å**. An ideal C–S single bond is ~1.81 Å. `bond_status` says which way a
+rejection went:
+
+| `bond_status` | meaning |
+|---|---|
+| `ok` | inside the window; the only value that sets `bond_ok` |
+| `too_long` | the ligand is near the cysteine but not attached |
+| `too_short` | the two atoms are inside each other — a clash, not a bond |
+| *(empty)* | nothing measured: SG or CB absent from the structure |
+
+The floor is not a formality. On a 1,072-residue PI3Kα target with
+`--use_potentials`, **67% of predictions came back under 1.5 Å, one at 0.766 Å** —
+shorter than a C–H bond (1.09 Å). Boltz's `ConnectionsPotential` penalises the bond
+being *too long* and has no term stopping it being too short, so on a pose it
+cannot solve it crushes the two atoms together instead. With only a ceiling, every
+one of those scored as a perfect bond and the affinities on top of them looked
+ordinary.
+
+A `too_short` result means **suspect the pose, not the cutoff**. Raising the floor
+hides it; it does not fix it. If a large fraction of a run is `too_short`, compare
+against a potentials-off control on the same ligands before trusting any score from
+that run — on a 266-residue target the same settings gave only 1% under 1.5 Å, so
+this is target-dependent, not a property of the flag.
+
+Both ends are re-runnable without predicting again:
+
+```bash
+covboltz analyse --min-dist 1.6 --max-dist 2.1
+```
 
 ## Reading results back
 

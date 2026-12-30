@@ -181,6 +181,14 @@ def summary(run_dir="."):
         bonded = db.execute(
             f"SELECT COUNT(*) FROM {TABLE} WHERE bond_ok = '1'"
         ).fetchone()[0]
+        # Rejected poses, split by reason: a clash and a near miss are different
+        # failures and want different responses.
+        rejected = {}
+        if "bond_status" in columns:
+            for status in ("too_short", "too_long"):
+                rejected[status] = db.execute(
+                    f"SELECT COUNT(*) FROM {TABLE} WHERE bond_status = ?", (status,)
+                ).fetchone()[0]
         # Both scores, because they answer different questions -- see RANKINGS.
         def column(name):
             return sorted(
@@ -195,9 +203,14 @@ def summary(run_dir="."):
     def median(values):
         return round(values[len(values) // 2], 3) if values else None
 
+    out_rejected = {k: v for k, v in rejected.items() if v}
     return {
         "ligands": total,
         "bonded": bonded,
+        **({"too_short_CLASH": out_rejected["too_short"]}
+           if out_rejected.get("too_short") else {}),
+        **({"too_long": out_rejected["too_long"]}
+           if out_rejected.get("too_long") else {}),
         "bonded_fraction": round(bonded / total, 4) if total else 0.0,
         # The screening score: how many bonded ligands the model calls binders.
         "likely_binders": sum(p >= 0.5 for p in probabilities) or None,

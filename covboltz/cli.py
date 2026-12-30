@@ -231,11 +231,13 @@ def cmd_analyse(args):
             outputs=[("results.csv", Path(args.run_dir) / config.batches_dir
                       / "<batch>/results.csv")],
             target=target.name, cys_resnum=target.cys_resnum, chain=target.chain,
+            min_dist=args.min_dist or config.min_bond_dist,
             max_dist=args.max_dist or config.max_bond_dist)
 
     analysis.analyse_run(
         target.cys_resnum, args.run_dir, config.batches_dir,
-        max_dist=args.max_dist or config.max_bond_dist, prot_chain=target.chain,
+        max_dist=args.max_dist or config.max_bond_dist,
+        min_dist=args.min_dist or config.min_bond_dist, prot_chain=target.chain,
     )
     return 0
 
@@ -354,7 +356,10 @@ def main(argv=None):
     parser.add_argument("--format", choices=("sdf", "pdb"),
                         help="export format (default sdf)")
     parser.add_argument("--out", help="export destination, relative to the run dir")
-    parser.add_argument("--max-dist", type=float, help="override the bond cutoff")
+    parser.add_argument("--max-dist", type=float, help="override the bond ceiling")
+    parser.add_argument("--min-dist", type=float,
+                        help="override the bond floor (below this is a clash, "
+                             "not a bond)")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--digest", help="for trace: a 'code digest' from a job log")
     parser.add_argument("--repo", help="for trace: the repository to search")

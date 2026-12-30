@@ -169,7 +169,11 @@ class RunConfig:
     encoding: str = "smiles"
 
     # --- analysis ----------------------------------------------------------
-    max_bond_dist: float = 2.2    # SG-CB cutoff for bond_ok; re-runnable afterwards
+    # bond_ok requires min <= SG-CB <= max. Both re-runnable without predicting
+    # again. The floor rejects atoms driven through each other, which a ceiling
+    # alone counts as a perfect bond -- see covboltz/analysis.py.
+    min_bond_dist: float = 1.5
+    max_bond_dist: float = 2.2
 
     # --- cluster -----------------------------------------------------------
     # No GPU type is pinned: --gres=gpu:1 runs on whatever is free.
