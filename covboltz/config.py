@@ -232,10 +232,12 @@ class RunConfig:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not self.repo:
             self.repo = str(Path(__file__).resolve().parent.parent)
-        if not self.repo_commit:
-            self.repo_commit = git_version(self.repo)
-        if not self.repo_digest:
-            self.repo_digest = source_digest(self.repo)
+        # Always refreshed, never carried over from a loaded file: these describe
+        # the code as it is when this file is written. A stale value is worse than
+        # none, because it looks authoritative. The job log reports its own live
+        # reading regardless, and flags any mismatch with what is recorded here.
+        self.repo_commit = git_version(self.repo)
+        self.repo_digest = source_digest(self.repo)
         lines = ["# covboltz run configuration -- read by env.sh and by RunConfig.load",
                  "# Settings live here, NOT in environment variables: they do not reach",
                  "# jobs on this cluster. See docs/05-golem.md.", ""]

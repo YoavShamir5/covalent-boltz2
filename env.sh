@@ -48,16 +48,27 @@ covboltz_provenance() {
     echo "slurm job   : ${SLURM_JOB_ID:-none}${SLURM_ARRAY_TASK_ID:+  array task ${SLURM_ARRAY_TASK_ID}}"
     echo "run dir     : $PWD"
     echo "repo        : ${REPO:-unset}"
-    # REPO_COMMIT is recorded in pipeline.params at submit time, because git is a
-    # module here and is not on PATH inside a job. Re-read it live when it is.
-    local live=""
-    command -v git >/dev/null 2>&1 &&         live=$(git -C "${REPO:-.}" describe --always --dirty --abbrev=12 2>/dev/null || true)
-    echo "code commit : ${REPO_COMMIT:-unrecorded}${live:+   (live: $live)}"
-    echo "code digest : ${REPO_DIGEST:-unrecorded}   (sha256 of the source files)"
-    case "${REPO_COMMIT:-}" in
-        *-dirty) echo "              WARNING: submitted from a MODIFIED working tree;"
-                 echo "                       the commit alone does not identify this code." ;;
+    # Computed HERE, from the repository as it is at this instant -- not read from
+    # pipeline.params. That file records what the code was when the run directory
+    # was configured, which can be long before the job runs. The job runs whatever
+    # is in REPO now, and that is what a log has to say.
+    local live_commit live_digest
+    live_commit=$("$PY" -c "from covboltz.config import git_version; print(git_version('${REPO}'))" 2>/dev/null)
+    live_digest=$("$PY" -c "from covboltz.config import source_digest; print(source_digest('${REPO}'))" 2>/dev/null)
+    echo "code commit : ${live_commit:-unknown}"
+    echo "code digest : ${live_digest:-unknown}   (sha256 of the source files)"
+    echo "              trace it: covboltz trace --digest ${live_digest:-<digest>}"
+    case "$live_commit" in
+        *-dirty)      echo "              WARNING: MODIFIED working tree. The commit above names"
+                      echo "                       the last commit, NOT the code that ran. Only the"
+                      echo "                       digest identifies this run." ;;
+        *-unverified) echo "              WARNING: no git binary found, so a modified tree cannot"
+                      echo "                       be detected. Trust the digest, not the commit." ;;
     esac
+    if [[ -n "${REPO_DIGEST:-}" && -n "$live_digest" && "$REPO_DIGEST" != "$live_digest" ]]; then
+        echo "              NOTE: the code changed since this run directory was configured"
+        echo "                    (recorded ${REPO_DIGEST}). The job ran the digest above."
+    fi
     echo "---- software ----"
     echo "$(covboltz_versions)"
     echo "conda env   : ${CONDA_PREFIX:-unset}"
