@@ -108,15 +108,41 @@ USE_POTENTIALS=1
 =========================================================
 ```
 
-**Two code identifiers, because one is not enough.** `code commit` is read at submit
-time; git is a module on this cluster and is not on PATH inside a job, so it is also
-read straight out of `.git` when the binary is missing. That fallback cannot tell a
-dirty tree from a clean one — so `code digest`, a sha256 over `covboltz/*.py`,
-`bin/*.sh` and `env.sh`, is recorded alongside it. **Two runs with the same digest
-ran identical code**, whatever git says.
+**Two code identifiers, because one is not enough.**
 
-A `-dirty` commit prints an explicit warning that the commit alone does not identify
-the code.
+`code commit` comes from `git describe --dirty`. git is an environment module here
+and is almost never on PATH, so the binary is also looked for on the shared `/apps`
+path, where it is executable without loading anything. That matters: only git can
+tell a clean tree from a modified one, and **a commit recorded without a `-dirty`
+check may be lying** — it names the last commit, not necessarily the code that ran.
+When no git binary can be found at all, the commit is read straight out of `.git`
+and marked `-unverified` rather than presented as the whole truth.
+
+`code digest` is a sha256 over `covboltz/*.py`, `bin/*.sh` and `env.sh`. It cannot
+lie: **two runs with the same digest ran identical code**, committed or not.
+
+### Tracing a digest back to a commit
+
+```bash
+python -m covboltz.cli trace --digest 88d97f55dba2
+```
+
+It rebuilds each recent commit's tree, digests it the same way, and reports:
+
+```
+MATCH  a968e90  Turn potentials on by default, ...
+  this run used exactly the code at that commit.
+```
+
+or, when the run used an edited working tree:
+
+```
+NO MATCH in the last 50 commits.
+  That run used code that was never committed -- an edited working tree.
+```
+
+An honest "no" is the point. A provenance record that always produces an answer is
+worse than one that tells you when the answer does not exist.
 
 ## What a `.out` file tells you
 

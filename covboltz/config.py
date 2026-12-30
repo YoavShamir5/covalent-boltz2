@@ -6,8 +6,11 @@ a plain `pipeline.params` file in the run directory, and jobs are pointed at tha
 directory with `--chdir`. See docs/05-golem.md.
 """
 
+import glob
 import hashlib
+import os
 import shlex
+import shutil
 import subprocess
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -19,26 +22,50 @@ PARAMS_FILE = "pipeline.params"
 SOURCE_GLOBS = ("covboltz/*.py", "bin/*.sh", "env.sh")
 
 
+#: Where to look for a git binary that is not on PATH. git is an environment
+#: module on this cluster, so PATH almost never has it -- but the module's binary
+#: lives on a shared filesystem and is executable without loading anything. Finding
+#: it is what makes "-dirty" detection work inside a job, and a commit recorded
+#: without that suffix is a commit that may be lying.
+GIT_CANDIDATES = ("/usr/bin/git", "/bin/git", "/usr/local/bin/git",
+                  "/apps/golem/software/git/*/bin/git")
+
+
+def find_git():
+    """Path to a usable git binary, or None."""
+    found = shutil.which("git")
+    if found:
+        return found
+    for pattern in GIT_CANDIDATES:
+        for candidate in sorted(glob.glob(pattern), reverse=True):  # newest first
+            if os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
 def git_version(repo):
     """The repo's commit, with -dirty when the working tree has changes.
 
-    Tries the git binary first, then falls back to reading .git directly, because
-    git is an environment module on this cluster and is usually NOT on PATH -- in a
-    job, or in a plain login shell. The fallback cannot detect a dirty tree, which
-    is why repo_digest exists alongside this.
+    Uses a git binary when one can be found, on PATH or in GIT_CANDIDATES, because
+    only git can tell a clean tree from a modified one. Falls back to reading .git
+    by hand when there is none -- that fallback CANNOT detect a dirty tree, so it
+    marks the result "-unverified" rather than implying the commit is the whole
+    truth. repo_digest is the identifier to trust in that case.
 
     Returns "" if the repo is not a checkout at all.
     """
     repo = Path(repo)
-    try:
-        done = subprocess.run(
-            ["git", "-C", str(repo), "describe", "--always", "--dirty", "--abbrev=12"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if done.returncode == 0 and done.stdout.strip():
-            return done.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
+    git = find_git()
+    if git:
+        try:
+            done = subprocess.run(
+                [git, "-C", str(repo), "describe", "--always", "--dirty", "--abbrev=12"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if done.returncode == 0 and done.stdout.strip():
+                return done.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     # No git binary: read the ref out of .git by hand.
     head = repo / ".git" / "HEAD"
@@ -47,16 +74,16 @@ def git_version(repo):
     try:
         text = head.read_text().strip()
         if not text.startswith("ref:"):
-            return text[:12]                       # detached HEAD
+            return text[:12] + "-unverified"       # detached HEAD
         ref = text.split(None, 1)[1]
         loose = repo / ".git" / ref
         if loose.exists():
-            return loose.read_text().strip()[:12]
+            return loose.read_text().strip()[:12] + "-unverified"
         packed = repo / ".git" / "packed-refs"     # a fresh clone packs its refs
         if packed.exists():
             for line in packed.read_text().splitlines():
                 if line.endswith(" " + ref):
-                    return line.split()[0][:12]
+                    return line.split()[0][:12] + "-unverified"
     except OSError:
         pass
     return ""

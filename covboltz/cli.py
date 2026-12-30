@@ -7,6 +7,7 @@
     python -m covboltz.cli analyse
     python -m covboltz.cli index
     python -m covboltz.cli status
+    python -m covboltz.cli trace    --digest <from a job log>
 
 Every command works on the current directory (the run directory) and reads
 pipeline.params from it, because environment variables do not reach jobs on Golem.
@@ -251,6 +252,62 @@ def cmd_index(args):
     return 0
 
 
+def cmd_trace(args):
+    """Find which commit produced a code digest recorded in an old log.
+
+        python -m covboltz.cli trace --digest 34cf31ffacf0
+
+    This is what makes repo_digest more than a number. It rebuilds each recent
+    commit's source tree, digests it the same way, and reports the match -- or says
+    plainly that none matches, which means the run used uncommitted code and is not
+    reproducible from git alone.
+    """
+    import subprocess
+    import tempfile
+    from .config import find_git, source_digest
+
+    wanted = (args.digest or "").strip().lower()
+    if not wanted:
+        print("pass --digest <hex>, the 'code digest' line from a job log",
+              file=sys.stderr)
+        return 1
+
+    repo = Path(args.repo or RunConfig.load(args.run_dir).repo
+                or Path(__file__).resolve().parent.parent)
+    git = find_git()
+    if not git:
+        print(f"no git binary found; cannot search {repo}", file=sys.stderr)
+        return 1
+
+    log = subprocess.run([git, "-C", str(repo), "log", "--format=%H %h %s",
+                          f"-n{args.limit}"], capture_output=True, text=True)
+    if log.returncode != 0:
+        print(log.stderr.strip(), file=sys.stderr)
+        return 1
+
+    print(f"searching {args.limit} commits of {repo} for digest {wanted} ...")
+    for line in log.stdout.splitlines():
+        full, short, subject = line.split(" ", 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = subprocess.run([git, "-C", str(repo), "archive", full],
+                                     capture_output=True)
+            if archive.returncode != 0:
+                continue
+            subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout,
+                           capture_output=True)
+            if source_digest(tmp) == wanted:
+                print(f"\nMATCH  {short}  {subject}")
+                print(f"  full commit : {full}")
+                print(f"  this run used exactly the code at that commit.")
+                return 0
+
+    print(f"\nNO MATCH in the last {args.limit} commits.")
+    print("  That run used code that was never committed -- an edited working tree.")
+    print("  The commit recorded alongside it names the last commit, not the code")
+    print("  that actually ran, so it cannot be used to reproduce the run.")
+    return 2
+
+
 def cmd_status(args):
     """How far along is this screen?"""
     config = _config(args)
@@ -277,6 +334,7 @@ COMMANDS = {
     "analyse": cmd_analyse,
     "index": cmd_index,
     "status": cmd_status,
+    "trace": cmd_trace,
 }
 
 
@@ -298,6 +356,10 @@ def main(argv=None):
     parser.add_argument("--out", help="export destination, relative to the run dir")
     parser.add_argument("--max-dist", type=float, help="override the bond cutoff")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--digest", help="for trace: a 'code digest' from a job log")
+    parser.add_argument("--repo", help="for trace: the repository to search")
+    parser.add_argument("--limit", type=int, default=50,
+                        help="for trace: how many commits back to search")
     args = parser.parse_args(argv)
     return COMMANDS[args.command](args)
 
