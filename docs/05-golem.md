@@ -166,3 +166,35 @@ wrote, as absolute paths, with the settings that shaped them:
 A missing input is marked `(MISSING)` rather than left to fail later. Paths are
 absolute because a relative one means nothing once you are reading the log from
 somewhere else.
+
+
+## Concurrency, batch size and the time limit
+
+Measured on GOLEM, 2026-12-30 (see PI3K/optimization/RESULTS.md):
+
+- **No array cap.** `gpu_concurrency = 0` submits every task and lets fair-share
+  decide. There is no `MaxJobs`, `MaxSubmitJobs`, `MaxTRESPU` or `GrpTRES` on the
+  account or the `normal` QOS, so a self-imposed cap only leaves GPUs idle when
+  nobody else wants them. The previous default of 25 was arbitrary and held a
+  screen to 15% of the 168 available GPUs.
+- **batch_size 50, not 100.** Fixed cost is ~48 s per task, so 50 wastes 2.8%
+  against 100's 1.4% -- but the job halves to ~29 min and backfills far more
+  easily. A 12 h declaration was observed sitting behind 5 jobs while a 30 min
+  one started in 2 minutes.
+- **`--time` is derived, not guessed.** `RunConfig.predict_time_limit()` returns
+  measured rate x batch x 2 + 10 min. Slurm backfills a job only into a gap its
+  declared limit fits, so an oversized limit keeps a short task out of gaps it
+  would otherwise take.
+- **Do not pin a GPU type.** L40S 34.5 s/ligand, H200 31.6 s/ligand on a
+  244-residue target: 9%, not worth queueing for 24 cards instead of 168.
+- **One process per GPU.** Two Boltz processes on one card measured 0.71x the
+  single-process throughput, four 0.46x. VRAM is not the limit (12 GB of 46) but
+  utilisation is already 78%, and each process pays its own model load.
+
+### Boltz is not deterministic
+
+Two runs of the same 20 ligands, same seed, same GPU type agreed bit-for-bit on
+2 of 20, with a maximum affinity-value difference of 0.262 -- larger than the
+difference between L40S and H200 (0.195). Mixing GPU types therefore introduces
+no hardware confound, but **treat affinity differences below ~0.3 as noise**
+unless they are replicated.

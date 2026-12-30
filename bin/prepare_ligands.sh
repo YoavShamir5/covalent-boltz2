@@ -14,6 +14,9 @@
 # is how you check a new library before committing the cluster to all of it.
 set -euo pipefail
 
+# A concurrency of 0 means no cap: submit every task and let fair-share decide.
+cap() { if [[ "${1:-0}" -gt 0 ]]; then printf '%%%s' "$1"; fi; }   # always exits 0
+
 REPO="${REPO:?set REPO to the repository path}"
 RUN_DIR="$PWD"
 source "$REPO/env.sh"
@@ -43,7 +46,7 @@ echo "submitting: $TASKS task(s) x $LIGANDS_PER_TASK = $(( TASKS * LIGANDS_PER_T
 echo
 
 ARRAY_JOB=$(sbatch --parsable --chdir="$RUN_DIR" \
-                   --array="0-$((TASKS - 1))%$CPU_CONCURRENCY" \
+                   --array="0-$((TASKS - 1))$(cap "${CPU_CONCURRENCY:-0}")" \
                    "$REPO/bin/02_ligands.sh")
 echo "  ligands -> job $ARRAY_JOB"
 

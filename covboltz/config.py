@@ -122,7 +122,13 @@ class RunConfig:
     # --- what to run -------------------------------------------------------
     target: str = ""              # target name; the yaml/sequence come from targets.json
     warhead: str = "acrylamide"
-    batch_size: int = 100         # ligands per GPU task; also the archive size
+    # Ligands per GPU task, and the archive size. 50, not 100: the fixed cost
+    # per task is ~48 s, so 50 ligands wastes 2.8% against 100's 1.4% -- but it
+    # halves the job to ~29 min, which backfills far more easily. Measured on
+    # GOLEM: a 12 h declaration sat behind 5 jobs, a 30 min one started in 2
+    # minutes. When you are competing for every free GPU, schedulability beats
+    # amortisation. See PI3K/optimization/RESULTS.md.
+    batch_size: int = 50
 
     # --- Boltz inference ---------------------------------------------------
     # ON by default, and worth the 1.6x it costs.
@@ -180,8 +186,19 @@ class RunConfig:
     partition_gpu: str = "gpu"
     partition_cpu: str = "cpu"
     gres: str = "gpu:1"
-    gpu_concurrency: int = 25     # array throttle, the %N in --array=0-N%25
-    cpu_concurrency: int = 50
+    # Array throttle, the %N in --array=0-N%M. 0 means NO CAP: submit every task
+    # and let Slurm fair-share decide how many run at once. There is no MaxJobs
+    # or MaxTRESPU on this cluster, and a self-imposed cap just leaves GPUs idle
+    # when nobody else wants them. The old default of 25 was arbitrary and held
+    # the screen to 15% of the 168 available GPUs.
+    gpu_concurrency: int = 0
+    cpu_concurrency: int = 0
+
+    # Measured seconds per ligand, used to derive the GPU task time limit.
+    # 34.5 s on L40S, 31.6 s on H200 for a 244-residue target (20-ligand runs,
+    # potentials on). Raise it for a bigger target: cost scales with sequence
+    # length, and a 1072-residue construct measured 170 s/ligand.
+    seconds_per_ligand: float = 34.5
     gpu_time: str = "12:00:00"
     cpu_time: str = "04:00:00"
     gpu_mem: str = "64G"
@@ -209,6 +226,17 @@ class RunConfig:
     msa_dir: str = "msa"
     batches_dir: str = "batches"
     boltz_cache: str = ""         # defaults to ~/.boltz
+
+    def predict_time_limit(self):
+        """HH:MM:SS for one GPU task: measured rate x batch, x2 margin, min 30 min.
+
+        Declaring 12 h for a 29-minute job is not free -- Slurm can only backfill
+        a job into a gap its declared limit fits, so an oversized limit keeps the
+        task out of every gap it would otherwise have taken.
+        """
+        seconds = self.batch_size * self.seconds_per_ligand * 2 + 600
+        seconds = max(int(seconds), 1800)
+        return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
     def boltz_args(self):
         """The `boltz predict` flags implied by this config, as a list."""

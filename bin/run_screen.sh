@@ -41,13 +41,20 @@ submit() {  # submit <description> <dependency-or-empty> <sbatch args...>
 }
 
 MSA_JOB=$(submit "1 msa     " ""         "$REPO/bin/01_msa.sh")
-LIG_JOB=$(submit "2 ligands " ""         --array="0-$((LIG_TASKS - 1))%$CPU_CONCURRENCY" \
+# A concurrency of 0 means no cap: submit every task and let fair-share decide.
+cap() { if [[ "${1:-0}" -gt 0 ]]; then printf '%%%s' "$1"; fi; }   # always exits 0
+LIG_JOB=$(submit "2 ligands " ""         --array="0-$((LIG_TASKS - 1))$(cap "$CPU_CONCURRENCY")" \
                                           "$REPO/bin/02_ligands.sh")
 # The ligand manifests must be merged before batching can be planned.
 MERGE_JOB=$(submit "  merge   " "$LIG_JOB" --partition="$PARTITION_CPU" --time=00:30:00 \
             --wrap="source $REPO/env.sh && \$PY -m covboltz.cli merge")
+# --time comes from the measured rate, not the script's 12 h ceiling: Slurm can
+# only backfill a job into a gap its declared limit fits.
+PRED_TIME=$($PY -c "from covboltz.config import RunConfig; \
+                    print(RunConfig.load('.').predict_time_limit())")
 PRED_JOB=$(submit "3 predict " "$MSA_JOB:$MERGE_JOB" \
-                   --array="0-$((GPU_TASKS - 1))%$GPU_CONCURRENCY" \
+                   --array="0-$((GPU_TASKS - 1))$(cap "$GPU_CONCURRENCY")" \
+                   --time="$PRED_TIME" \
                    "$REPO/bin/03_predict.sh")
 submit "4 analyse " "$PRED_JOB" "$REPO/bin/04_analyse.sh" > /dev/null
 
