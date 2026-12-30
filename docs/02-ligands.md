@@ -113,3 +113,23 @@ ENCODING=dockovalent
 Preparation runs at **~0.93 s per compound** on one core (`NUM_CONFS=20`), so it
 parallelises linearly: 168k compounds is 43 core-hours, or 13 minutes a task across
 200 tasks.
+
+### `unassigned_stereocentres`
+
+The manifest records how many stereocentres the input SMILES left unspecified.
+ETKDG has to pick a configuration for those, so the screen scores **one
+diastereomer** of what is really a mixture — reproducible under a fixed seed, but
+arbitrary, and not recoverable from the stored component afterwards.
+
+It is recorded rather than acted on, so hits that rest on an unspecified centre can
+be found and re-run with the stereochemistry spelled out:
+
+```python
+import pandas as pd
+ligs = pd.read_csv("ligands.csv")
+ligs[ligs.unassigned_stereocentres > 0]
+```
+
+In the AiFChem VAST library this is **44% of compounds** (0.63 unspecified per
+compound, against 0.41 specified), so it is worth checking before trusting a
+ranking.

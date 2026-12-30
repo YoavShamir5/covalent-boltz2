@@ -44,9 +44,29 @@ class Component:
     heavy_atoms: int
     energy: float           # kcal/mol of the kept conformer
     force_field: str
+    # Stereocentres the input SMILES left unspecified; see count_unassigned_stereo.
+    unassigned_stereocentres: int = 0
     status: str = "built"   # built | cached | failed
     reason: str = ""        # failure code when status == failed
     message: str = ""
+
+
+def count_unassigned_stereo(mol):
+    """How many stereocentres the input left unspecified.
+
+    ETKDG has to pick a configuration for these, so the screen silently scores ONE
+    diastereomer of what is really a mixture. The choice is reproducible under a
+    fixed seed but it is arbitrary, and it is not recoverable from the stored
+    component, so it is recorded here: a hit resting on an unspecified centre can
+    then be found and re-run with the stereochemistry spelled out.
+
+    Counted on the molecule as given, before embedding -- afterwards the conformer
+    exists and the question no longer has an answer.
+    """
+    centres = Chem.FindMolChiralCenters(
+        mol, includeUnassigned=True, useLegacyImplementation=False
+    )
+    return sum(1 for _, tag in centres if tag == "?")
 
 
 def _name_atoms(mol, fixed):
@@ -154,15 +174,18 @@ def prepare_one(
     path = out_dir / f"{ligand_id}.pkl"
 
     if path.exists() and not overwrite:
-        mol = pickle.loads(path.read_bytes())
+        mol = Chem.RemoveHs(pickle.loads(path.read_bytes()))
         return Component(
             id=ligand_id, smiles=smiles, warhead=warhead, site_kind="",
-            adduct_smiles=Chem.MolToSmiles(Chem.RemoveHs(mol)),
-            heavy_atoms=Chem.RemoveHs(mol).GetNumAtoms(),
+            adduct_smiles=Chem.MolToSmiles(mol), heavy_atoms=mol.GetNumAtoms(),
             energy=float("nan"), force_field="", status="cached",
+            # Embedding does not set chiral tags, so the stored molecule still
+            # reports the centres the input left open -- checked on 10/10.
+            unassigned_stereocentres=count_unassigned_stereo(mol),
         )
 
     adduct, cbeta, calpha, kind = _site(smiles, warhead, encoding)
+    unassigned = count_unassigned_stereo(adduct)
     mol_h, energy, field = _embed(adduct, num_confs, seed, max_iters)
 
     # Strip the hydrogens before storing. Boltz builds
@@ -192,6 +215,7 @@ def prepare_one(
         id=ligand_id, smiles=smiles, warhead=warhead, site_kind=kind,
         adduct_smiles=Chem.MolToSmiles(final), heavy_atoms=final.GetNumAtoms(),
         energy=float(energy), force_field=field, status="built",
+        unassigned_stereocentres=unassigned,
     )
 
 
@@ -305,6 +329,7 @@ def read_manifest(path):
     out = []
     for r in rows:
         r["heavy_atoms"] = int(r["heavy_atoms"] or 0)
+        r["unassigned_stereocentres"] = int(r.get("unassigned_stereocentres") or 0)
         r["energy"] = float(r["energy"]) if r["energy"] not in ("", "nan") else float("nan")
         out.append(Component(**r))
     return out
