@@ -78,3 +78,20 @@ from its position in the library, so the same input always yields the same batch
 **Resume is by output.** A batch whose `results.csv` covers its ligands is skipped.
 Re-running a screen after a failure costs nothing, which makes `run_screen.sh` both
 "start" and "resume".
+
+
+## Targets from a PDB FASTA
+
+`from_fasta` takes ONE record, and refuses to guess when a file holds several:
+
+```python
+cb.targets.from_fasta("rcsb_pdb_8V8U.fasta", record="Chains A", name="PI3Ka")
+```
+
+The FASTA of a complex holds one record per distinct chain. Joining them would
+produce a chimeric sequence that still folds, still aligns and still returns an
+MSA -- all of it meaningless -- so a multi-record file without `record` is an error.
+
+`cys_resnum` may be omitted. An MSA depends only on the sequence, so a target can
+be set up and aligned before the attachment point is settled; `predict` refuses a
+target whose cysteine is still unset.

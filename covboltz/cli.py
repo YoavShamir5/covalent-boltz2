@@ -26,16 +26,60 @@ def _config(args):
     return RunConfig.load(args.run_dir)
 
 
+def _report(step, inputs, outputs, **settings):
+    """State what a step read, what it wrote, and the settings that shaped it.
+
+    Printed by every command so a .out file is self-contained: months later the log
+    alone says which file produced which file, under what parameters, without
+    needing the run directory to still exist. Paths are absolute for the same
+    reason -- a relative path means nothing once you are reading the log elsewhere.
+    """
+    print(f"---- {step}: inputs ----")
+    for label, path in inputs:
+        path = Path(path).resolve()
+        mark = "" if path.exists() else "   (MISSING)"
+        print(f"  {label:12} {path}{mark}")
+    if settings:
+        print(f"---- {step}: settings ----")
+        for key, value in settings.items():
+            print(f"  {key:12} {value}")
+    print(f"---- {step}: outputs ----")
+    for label, path in outputs:
+        print(f"  {label:12} {Path(path).resolve()}")
+    print("-" * 56)
+
+
 def cmd_msa(args):
     """Step 1: compute the MSA for a target and record its path."""
     config = _config(args)
     name = args.target or config.target
     target = targets.load_target(name, args.run_dir)
-    path = msa.compute(target.sequence,
-                       Path(args.run_dir) / config.msa_dir,
-                       overwrite=args.overwrite)
+    out_dir = Path(args.run_dir) / config.msa_dir
+    expected = msa.msa_path(target.sequence, out_dir)
+
+    _report("msa",
+            inputs=[("targets", Path(args.run_dir) / targets.TARGETS_FILE),
+                    ("params", Path(args.run_dir) / "pipeline.params")],
+            outputs=[("msa", expected),
+                     ("targets", Path(args.run_dir) / targets.TARGETS_FILE)],
+            target=name, chain=target.chain, residues=len(target.sequence),
+            cys_resnum=target.cys_resnum or "not set",
+            server="ColabFold (public)", overwrite=bool(args.overwrite))
+
+    path = msa.compute(target.sequence, out_dir, overwrite=args.overwrite)
     targets.set_msa(name, path, args.run_dir)
-    print(f"{name}: msa -> {path}")
+
+    # The MSA is named by a hash of the sequence, which is what lets it be shared
+    # between runs -- but it tells a human nothing. Put a readable name beside it.
+    # targets.json keeps pointing at the real file, so deleting this link is safe.
+    link = Path(out_dir) / f"{name}.a3m"
+    if link.resolve() != Path(path).resolve():
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(Path(path).name)
+        print(f"{name}: readable link {link} -> {Path(path).name}")
+
+    print(f"{name}: msa -> {path}  ({msa.count_sequences(path)} sequences)")
     return 0
 
 
@@ -52,6 +96,17 @@ def cmd_ligands(args):
 
     with source.open() as fh:
         rows = list(csv.DictReader(fh))
+    _report("ligands",
+            inputs=[("ligand list", source),
+                    ("params", Path(args.run_dir) / "pipeline.params")],
+            outputs=[("components", Path(args.run_dir) / config.components_dir),
+                     ("manifest", Path(args.run_dir)
+                      / f"manifests/part_{args.task or 0:05d}.csv")],
+            task=args.task, rows_in_file=len(rows),
+            id_column=id_column, smiles_column=smiles_column,
+            encoding=args.encoding or config.encoding, warhead=config.warhead,
+            num_confs=config.num_confs, ligands_per_task=config.ligands_per_task)
+
     if rows and smiles_column not in rows[0]:
         print(f"{source} has no column {smiles_column!r}; it has {list(rows[0])}",
               file=sys.stderr)
@@ -116,6 +171,9 @@ def cmd_merge(args):
             fieldnames = fieldnames or reader.fieldnames
             rows.extend(reader)
     out = run_dir / batching.MANIFEST
+    _report("merge",
+            inputs=[(f"part {i}", p) for i, p in enumerate(parts)],
+            outputs=[("manifest", out)])
     with out.open("w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
@@ -132,6 +190,21 @@ def cmd_predict(args):
     if not target.msa:
         print(f"{target.name} has no MSA; run the msa step first", file=sys.stderr)
         return 1
+    if not target.cys_resnum:
+        print(f"{target.name} has no reactive cysteine set; the bond constraint "
+              "cannot be written without one", file=sys.stderr)
+        return 1
+
+    _report("predict",
+            inputs=[("manifest", Path(args.run_dir) / batching.MANIFEST),
+                    ("components", Path(args.run_dir) / config.components_dir),
+                    ("msa", target.msa),
+                    ("params", Path(args.run_dir) / "pipeline.params")],
+            outputs=[("batches", Path(args.run_dir) / config.batches_dir)],
+            task=args.task, target=target.name, cys_resnum=target.cys_resnum,
+            batch_size=config.batch_size, use_potentials=config.use_potentials,
+            affinity=config.affinity,
+            boltz_args=" ".join(config.boltz_args()))
 
     plan = batching.plan(args.run_dir, config.batch_size)
     if args.task is None:
@@ -151,6 +224,14 @@ def cmd_analyse(args):
     """Step 4: measure the covalent bond across the finished screen."""
     config = _config(args)
     target = targets.load_target(args.target or config.target, args.run_dir)
+    _report("analyse",
+            inputs=[("batches", Path(args.run_dir) / config.batches_dir),
+                    ("params", Path(args.run_dir) / "pipeline.params")],
+            outputs=[("results.csv", Path(args.run_dir) / config.batches_dir
+                      / "<batch>/results.csv")],
+            target=target.name, cys_resnum=target.cys_resnum, chain=target.chain,
+            max_dist=args.max_dist or config.max_bond_dist)
+
     analysis.analyse_run(
         target.cys_resnum, args.run_dir, config.batches_dir,
         max_dist=args.max_dist or config.max_bond_dist, prot_chain=target.chain,
@@ -161,6 +242,9 @@ def cmd_analyse(args):
 def cmd_index(args):
     """Build results.db so ligands can be looked up by id."""
     config = _config(args)
+    _report("index",
+            inputs=[("batches", Path(args.run_dir) / config.batches_dir)],
+            outputs=[("database", Path(args.run_dir) / "results.db")])
     results.build(args.run_dir, config.batches_dir)
     for key, value in results.summary(args.run_dir).items():
         print(f"  {key:24} {value}")

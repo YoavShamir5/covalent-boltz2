@@ -59,7 +59,9 @@ def compute(sequence, cache_dir=DEFAULT_CACHE, overwrite=False, host_url=None,
 
     if not quiet:
         print(f"msa: querying colabfold for {len(clean)} residues ...")
-    # run_mmseqs2 needs a scratch prefix for its downloads.
+    # run_mmseqs2 needs a scratch prefix for its downloads. It does not use the
+    # prefix verbatim: with use_env=True it appends "_env", so removing the prefix
+    # path alone leaves the real directory behind -- 12 MB per MSA. Glob it.
     scratch = cache_dir / f".tmp_{sequence_key(sequence)}"
     try:
         result = run_mmseqs2(clean, prefix=str(scratch), **kwargs)
@@ -70,7 +72,8 @@ def compute(sequence, cache_dir=DEFAULT_CACHE, overwrite=False, host_url=None,
         tmp.write_text(text)
         tmp.replace(out)  # atomic
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        for leftover in cache_dir.glob(f"{scratch.name}*"):
+            shutil.rmtree(leftover, ignore_errors=True)
 
     if not quiet:
         print(f"msa: wrote   {out}  ({count_sequences(out)} sequences)")

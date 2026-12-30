@@ -48,16 +48,25 @@ def save_all(targets, run_dir="."):
     return path
 
 
-def add(name, sequence, cys_resnum, run_dir=".", chain="A", msa="", check=True):
+def add(name, sequence, cys_resnum=None, run_dir=".", chain="A", msa="", check=True):
     """Define a target and save it. Returns the Target.
 
     With check=True (the default) this refuses a cys_resnum that is not a cysteine,
     and prints the sequence context so you can see what you actually selected.
+
+    cys_resnum may be None to defer the choice. The MSA step does not need it -- an
+    MSA depends only on the sequence -- so a target can be set up and its alignment
+    computed before the attachment point is settled. predict refuses a target whose
+    cysteine is still unset.
     """
     from .msa import check_cysteine
 
     sequence = "".join(sequence.split()).upper()
-    if check:
+    if cys_resnum is None:
+        cys_resnum = 0
+        print(f"{name}: no cysteine chosen yet. The MSA step does not need one; "
+              f"predict will refuse this target until it is set.")
+    elif check:
         context = check_cysteine(sequence, cys_resnum)
         print(f"{name}: residue {cys_resnum} is C  {context}")
 
@@ -77,10 +86,58 @@ def set_msa(name, msa_path, run_dir="."):
     return targets[name]
 
 
-def from_fasta(path, cys_resnum, name=None, run_dir=".", **kwargs):
-    """Define a target from a single-sequence FASTA file."""
-    lines = Path(path).read_text().splitlines()
-    header = next((l for l in lines if l.startswith(">")), "")
-    sequence = "".join(l.strip() for l in lines if l and not l.startswith(">"))
-    name = name or header.lstrip(">").split()[0] or Path(path).stem
+def read_fasta(path):
+    """[(header, sequence), ...] -- every record in a FASTA file, in order."""
+    records, header, chunks = [], None, []
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if line.startswith(">"):
+            if header is not None:
+                records.append((header, "".join(chunks)))
+            header, chunks = line[1:], []
+        elif line and header is not None:
+            chunks.append(line)
+    if header is not None:
+        records.append((header, "".join(chunks)))
+    return records
+
+
+def from_fasta(path, cys_resnum=None, name=None, run_dir=".", record=None, **kwargs):
+    """Define a target from ONE record of a FASTA file.
+
+    `record` selects it when the file holds several: an integer index, or any
+    substring of the record's header (e.g. "Chains A" for a PDB download).
+
+    A multi-record file with no `record` is an error, not a guess. The FASTA of a
+    complex holds one record per distinct chain, and silently joining them would
+    produce a single chimeric sequence -- which would still fold, still align and
+    still return an MSA, all of it meaningless.
+    """
+    records = read_fasta(path)
+    if not records:
+        raise ValueError(f"{path} contains no FASTA records")
+
+    if record is None:
+        if len(records) > 1:
+            listing = "\n".join(f"    [{i}] {h[:90]}" for i, (h, _) in enumerate(records))
+            raise ValueError(
+                f"{path} holds {len(records)} records; pass record= to choose one "
+                f"(an index, or a substring of its header):\n{listing}"
+            )
+        index = 0
+    elif isinstance(record, int):
+        index = record
+    else:
+        matches = [i for i, (h, _) in enumerate(records) if record in h]
+        if len(matches) != 1:
+            raise ValueError(
+                f"{record!r} matches {len(matches)} records in {path}; "
+                "it must match exactly one"
+            )
+        index = matches[0]
+
+    header, sequence = records[index]
+    name = name or header.split("|")[0].split()[0] or Path(path).stem
+    print(f"{path}: record [{index}] {header[:80]}")
+    print(f"  -> target {name!r}, {len(sequence)} residues")
     return add(name, sequence, cys_resnum, run_dir=run_dir, **kwargs)

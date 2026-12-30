@@ -117,3 +117,26 @@ ran identical code**, whatever git says.
 
 A `-dirty` commit prints an explicit warning that the commit alone does not identify
 the code.
+
+## What a `.out` file tells you
+
+Beyond the provenance banner, every step prints the files it read and the files it
+wrote, as absolute paths, with the settings that shaped them:
+
+```
+---- msa: inputs ----
+  targets      /home/.../prot_data/targets.json
+  params       /home/.../prot_data/pipeline.params
+---- msa: settings ----
+  target       PI3Ka
+  chain        A
+  residues     1072
+  cys_resnum   not set
+  server       ColabFold (public)
+---- msa: outputs ----
+  msa          /home/.../prot_data/b9c7325b48c6fe87.a3m
+```
+
+A missing input is marked `(MISSING)` rather than left to fail later. Paths are
+absolute because a relative one means nothing once you are reading the log from
+somewhere else.
