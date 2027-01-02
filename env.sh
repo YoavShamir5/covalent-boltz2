@@ -42,6 +42,16 @@ fi
 # code version, the software versions, the hardware, and every parameter in force.
 # A log that records only its results cannot be audited later.
 covboltz_provenance() {
+    # Logging must NEVER kill a job. Callers run under `set -e`, where a failed
+    # command substitution in an assignment aborts the script -- and the probes
+    # below shell out to python and git on shared storage, which is exactly what
+    # hiccups when a whole array cold-starts at once. A 59-task array once died
+    # here in 3 seconds, every task, having printed half a header and nothing
+    # else, because one of these assignments returned non-zero. errexit is off
+    # for the body and restored on the way out.
+    local _covboltz_errexit=0
+    case $- in *e*) _covboltz_errexit=1; set +e ;; esac
+
     echo "================ covboltz run provenance ================"
     echo "when        : $(date -Is)"
     echo "host        : $(hostname)   user: ${USER:-?}"
@@ -90,6 +100,9 @@ covboltz_provenance() {
         echo "(no pipeline.params in $PWD)"
     fi
     echo "========================================================="
+
+    [ "$_covboltz_errexit" = 1 ] && set -e
+    return 0
 }
 
 covboltz_versions() {
