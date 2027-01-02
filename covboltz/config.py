@@ -131,20 +131,31 @@ class RunConfig:
     batch_size: int = 50
 
     # --- Boltz inference ---------------------------------------------------
-    # ON by default, and worth the 1.6x it costs.
+    # OFF by default. It costs 1.6x and, on the target measured, buys almost
+    # nothing.
     #
-    # Measured on 500 library compounds, identical inputs, flag the only variable:
-    # 460/500 bonded without it, 500/500 with it. All 40 failures were rescued and
-    # none regressed. 16 of those 40 were beyond saving by a looser cutoff -- real
-    # misplacements, one of them 17.8 A from the cysteine.
+    # PI3Ka cropped, 500 library compounds, same ligands and MSA, flag the only
+    # variable:
+    #                        ON      OFF
+    #   bonded              438      433
+    #   too_short (<1.5 A)   62       62     <- identical
+    #   too_long (>2.2 A)     0        5
+    #   median SG-CB      1.767    1.751
+    #   s/ligand           32.8     19.9
+    # Scores agree: Spearman 0.924 on probability, 0.942 on value. 38 ligands
+    # were rescued by turning it off and 43 broken -- a wash.
     #
-    # It does NOT improve scoring: for ligands that bonded either way the binding
-    # probability agrees at rho 0.967. What it buys is a valid pose to score at all.
+    # It does NOT fix the short-bond problem, which was the reason to suspect it:
+    # 62 clashes either way. Those come from the pose or the adduct, not the
+    # steering. What the flag does buy is the long tail -- max SG-CB 1.97 A with
+    # it against 6.26 A without, and 0 unbonded against 5.
     #
-    # An earlier reading of this flag as not worth its cost came from 20 curated
-    # COValid ligands, which bonded 20/20 either way. A curated set has no hard
-    # cases in it; a library does. See docs/06-validation.md.
-    use_potentials: bool = True
+    # On an EASIER target it was worth it: 500 ITK compounds went 460/500 bonded
+    # to 500/500, all 40 failures rescued. So this default is a judgement for
+    # hard targets where it does not help; turn it on if a run leaves many
+    # ligands unbonded (too_long), which is the failure it actually fixes.
+    # See docs/06-validation.md.
+    use_potentials: bool = False
     affinity: bool = True         # affinity cannot be deferred; it runs in the same pass
 
     # Boltz sampling knobs, at Boltz's own defaults. Every number this pipeline was

@@ -46,49 +46,65 @@ Raising `diffusion_samples` is the knob for better poses: Boltz keeps the
 highest-confidence sample as `model_0`. It also multiplies storage, so only
 `model_0` is archived.
 
-## `--use_potentials`: on by default
+## `--use_potentials`: off by default
 
-`use_potentials=True`. It costs 1.6x and it is worth it on a real library.
+`use_potentials=False`. It costs 1.6x, and on the target this pipeline was built
+for it buys almost nothing. Turn it on for the one failure mode it does fix.
 
-Measured on 500 library compounds, byte-identical components, same target and MSA,
-all on L40S GPUs, the flag the only variable:
+### What it is
+
+The bond is formed by the `bond` constraint, not by the flag. Deleting the
+constraint entirely gives SG-CB 4.394 A, which is what a genuinely unbonded pose
+looks like. The flag adds `ConnectionsPotential` on top, plus general
+pose-plausibility potentials, and steers the diffusion during sampling.
+
+`ConnectionsPotential` is a **2.0 A flat-bottom ceiling**. There is no lower
+bound anywhere in the pipeline. That one fact predicts everything below: the
+flag can pull a ligand in, and can never push one out.
+
+### PI3Ka, 500 library compounds at cys99
+
+Same ligands, same MSA, same target, L40S throughout, the flag the only variable:
 
 | | potentials off | potentials on |
 |---|---|---|
-| **bonded (<=2.2 A)** | **460/500 (92%)** | **500/500 (100%)** |
-| seconds per ligand | 21.4 | 34.2 (**1.6x**) |
-| SG-CB p95 | 2.383 A | 1.974 A |
-| SG-CB max | **17.797 A** | 1.991 A |
-| binding probability, median | 0.270 | 0.271 |
+| bonded | 433 | 438 |
+| **too_short (<1.5 A)** | **62** | **62** |
+| too_long (>2.2 A) | 5 | 0 |
+| median SG-CB | 1.751 A | 1.767 A |
+| max SG-CB | 6.26 A | 1.97 A |
+| **seconds per ligand** | **19.9** | **32.8 (1.6x)** |
 
-All 40 failures were rescued by the flag and none regressed. They were not all
-near-misses either:
+38 ligands were rescued by turning it off and 43 were broken: a wash. Scores
+agree at Spearman 0.924 on binding probability and 0.942 on affinity value.
 
-```
-marginal    2.2-2.5 A    24      recoverable by loosening the cutoff
-near-miss   2.5-3.5 A    12      not recoverable
-displaced   3.5-6 A       3      not recoverable
-elsewhere   >6 A          1      17.8 A -- not in the site at all
-```
+The `too_short` column is the point. Short bonds -- atoms driven through each
+other -- are the dominant failure on this target, and the flag does not move
+them by a single compound. A ceiling cannot. Repeated at cys95 on 200 paired
+ligands: 104/200 short either way, median 1.491 vs 1.486, 35 rescued and 35
+broken.
 
-The flag does **not** improve scoring. For ligands that bonded either way, binding
-probability agrees at Spearman rho 0.967 and affinity at 0.970. What it buys is a
-valid pose to score in the first place.
+So on PI3Ka the flag costs 65% more GPU time to fix 5 compounds in 500 while
+leaving 62 untouched.
 
-### Why this contradicts the earlier reading
+### When it IS worth it
 
-An earlier measurement on 20 COValid ITK ligands found 20/20 bonded either way and
-concluded the flag was not worth +22%. That was true of those 20 and wrong as a
-general claim: a curated benchmark set contains no hard cases, and a library does.
-The cost is also higher than +22% once measured over 500 rather than 20.
+On ITK, an easier target, 500 compounds went **460/500 bonded to 500/500** --
+all 40 failures rescued, none regressed. Those were not all near-misses: 12 were
+2.5-3.5 A, 3 were 3.5-6 A, and one sat 17.8 A away, not in the site at all.
 
-Deleting the constraint entirely gives 4.394 A, which is what a genuinely unbonded
-pose looks like -- the constraint is still what forms the bond. The flag adds
-`ConnectionsPotential`, a 2.0 A flat-bottom ceiling on it, plus general
-pose-plausibility potentials, and that is what rescues the hard cases.
+The two results do not contradict each other. ITK's failures were `too_long`,
+which is exactly what a ceiling fixes. PI3Ka's are `too_short`, which nothing in
+Boltz constrains.
 
-Set `use_potentials=False` to turn it off. At 92%, a 168k screen silently discards
-~13,500 compounds, and you cannot tell afterwards which of them were real.
+**Rule of thumb:** run the analyse step first. If it reports many `too_long` or
+unbonded ligands, turn potentials on and the 1.6x is well spent. If the failures
+are `too_short`, the flag will not help and you are paying for nothing -- the
+problem is in the pose or the adduct.
+
+Neither setting improves scoring. For ligands that bond either way, the scores
+agree at rho 0.92-0.97 on both targets. What the flag buys is a valid pose to
+score at all.
 
 ## Affinity
 

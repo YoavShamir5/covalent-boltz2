@@ -47,8 +47,14 @@ Two full 20-ligand runs, identical but for the flag:
 
 An earlier potentials-off run had one decoy fail to bond at 2.647 Å, which the flag
 fixed at 1.597 Å. Re-running the same ligand later bonded it at 1.821 Å without the
-flag, so that was sampling variance. The flag costs 22% and does not improve
-discrimination; it is off by default.
+flag, so that was sampling variance.
+
+Note what this set cannot tell you: 20 curated ligands bond 20/20 either way, so
+it contains no hard cases and cannot measure a flag whose whole job is hard
+cases. The defensible evidence is the 500-compound library runs on ITK and
+PI3Kα in [03-inference.md](03-inference.md#-use_potentials-off-by-default),
+where the cost is also higher than the +22% measured here. The flag is off by
+default; that page says when to turn it on.
 
 ## Reproducing the check
 
