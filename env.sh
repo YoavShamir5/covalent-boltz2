@@ -16,7 +16,12 @@
 
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 export REPO
-export PYTHONPATH="$REPO:${PYTHONPATH:-}"
+# Guarded, because this file can be sourced more than once in a job and a
+# PYTHONPATH with the repo in it twice is a reliable sign that it was.
+case ":${PYTHONPATH:-}:" in
+    *":$REPO:"*) ;;
+    *) export PYTHONPATH="$REPO:${PYTHONPATH:-}" ;;
+esac
 export PYTHONNOUSERSITE=1   # keep ~/.local out of the conda env
 
 CONDA_ENV="${CONDA_ENV:-boltz}"
@@ -26,9 +31,39 @@ module load "$CONDA_MODULE" 2>/dev/null
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate "$CONDA_ENV"
 
-PY="$(command -v python)"
-BOLTZ="$(command -v boltz)"
+# Take the interpreter from CONDA_PREFIX, not from PATH.
+#
+# `conda activate` into an env that conda already believes is active emits a
+# REACTIVATION: it re-exports CONDA_PREFIX but does not prepend the env to
+# PATH, on the assumption that PATH is already right. If anything has since put
+# another python ahead -- a second `module load Miniconda3` being the obvious
+# way -- then PATH lies and CONDA_PREFIX does not.
+#
+# This cost a 59-task array twice. Every task ran the base Miniconda python 3.8
+# with CONDA_PREFIX pointing at the boltz env, and died on `No module named
+# rdkit` after the provenance header had already claimed the env was active.
+if [[ -n "${CONDA_PREFIX:-}" && -x "$CONDA_PREFIX/bin/python" ]]; then
+    PY="$CONDA_PREFIX/bin/python"
+    BOLTZ="$CONDA_PREFIX/bin/boltz"
+else
+    PY="$(command -v python)"
+    BOLTZ="$(command -v boltz)"
+fi
 export PY BOLTZ
+
+# Fail here, loudly, or fail later somewhere confusing. A job that cannot import
+# its own dependencies has nothing useful left to do, and the one thing worth
+# having is a first line that says why.
+if ! "$PY" -c "import rdkit" >/dev/null 2>&1; then
+    echo "covboltz: FATAL -- '$PY' cannot import rdkit." >&2
+    echo "  CONDA_PREFIX   = ${CONDA_PREFIX:-unset}" >&2
+    echo "  CONDA_DEFAULT_ENV = ${CONDA_DEFAULT_ENV:-unset}" >&2
+    echo "  which python   = $(command -v python 2>/dev/null || echo none)" >&2
+    echo "  PATH           = $PATH" >&2
+    echo "  The conda env did not activate. Usually a reactivation that left" >&2
+    echo "  another python ahead on PATH; see the comment above this check." >&2
+    return 1 2>/dev/null || exit 1
+fi
 
 # Settings for this run. Everything the pipeline reads comes from here.
 if [[ -f "${PWD}/pipeline.params" ]]; then
